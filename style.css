@@ -132,3 +132,6 @@ table.bomt th.cc:hover{background:#dfe6f2}
 table.lines input.num{padding:5px 4px}
 #bomBody table.bomt td[data-c]{cursor:cell;user-select:none}
 #bomBody table.bomt td.csel{background:#cfe0fb !important;outline:1px solid #7aa3e5;outline-offset:-1px}
+#bomBody td.fixc{background:#fff4d6 !important;font-weight:700}
+.fixn{font-size:10px;font-weight:400;color:var(--warn);white-space:nowrap}
+.fixbox{margin:6px 8px 8px;padding:7px 10px;background:var(--warnbg);border-left:3px solid #e0b84a;font-size:12px;line-height:1.6}
