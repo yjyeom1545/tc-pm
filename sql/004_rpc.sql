@@ -11,7 +11,8 @@ begin
   for ln in select * from jsonb_array_elements(p->'lines') loop
     insert into pm_receipt_lines (receipt_id, code, qty, unit_price, amount, price_overridden)
     values (rid, ln->>'code', (ln->>'qty')::numeric, (ln->>'unit_price')::numeric,
-            round((ln->>'qty')::numeric * (ln->>'unit_price')::numeric), coalesce((ln->>'overridden')::boolean,false));
+            coalesce(round((ln->>'amount')::numeric), round((ln->>'qty')::numeric * (ln->>'unit_price')::numeric)),  -- 화면이 보낸 ERP 기준 금액 우선
+            coalesce((ln->>'overridden')::boolean,false));
   end loop;
   return rid;
 end $$;

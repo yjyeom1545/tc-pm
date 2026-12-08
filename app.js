@@ -101,12 +101,13 @@ function priceFor(code, date) {
 }
 // ERP는 부품 단가를 원 단위로 반올림해서 금액을 계산함 → 웹도 같은 방식으로 보정
 const erpRound = v => Math.round(Number(v) || 0);
-function erpPriceFor(code, date) {   // 입고 등록에 쓰는 대당 단가 (BOM 부품 단가 반올림 반영)
-  const base = priceFor(code, date), b = bomFor(code, date);
-  if (base == null || !b) return base;
+// 단가는 단가표 그대로, 금액만 ERP 방식(부품별 수량 × 반올림 단가의 합)으로 계산
+function erpAmount(code, qty, price, date, ovr) {
+  const plain = Math.round(qty * price), b = !ovr && bomFor(code, date);
+  if (!b) return plain;
   const raw = b.parts.reduce((a, p) => a + Number(p.per_qty) * Number(p.unit_price), 0);
-  if (Math.abs(raw - base) >= 1) return base;   // BOM과 단가표가 안 맞으면 단가표 그대로
-  return b.parts.reduce((a, p) => a + Number(p.per_qty) * erpRound(p.unit_price), 0);
+  if (Math.abs(raw - price) >= 1) return plain;   // BOM과 단가가 안 맞으면 단순 계산
+  return b.parts.reduce((a, p) => a + Number(p.per_qty) * qty * erpRound(p.unit_price), 0);
 }
 
 /* ================= 네비게이션 ================= */
@@ -167,7 +168,7 @@ function addLine(l = {}) {
   sel.onchange = () => { tr.dataset.ovr = ''; autoPrice(tr); calc(); (isCWT(S.itemMap[sel.value]) ? sub.querySelector('.lg') : q).focus(); };
   q.oninput = calc;
   sub.querySelector('.lg').oninput = calc; sub.querySelector('.lpl').oninput = calc;
-  p.oninput = () => { tr.dataset.ovr = Number(p.value) !== erpPriceFor(sel.value, $('#rDate').value) ? '1' : ''; calc(); };
+  p.oninput = () => { tr.dataset.ovr = Number(p.value) !== priceFor(sel.value, $('#rDate').value) ? '1' : ''; calc(); };
   tr.querySelector('.x').onclick = () => { if ($$('#rLines tbody tr.line').length === 1) { tr.querySelector('.lc').value = ''; tr.querySelector('.lq').value = ''; tr.querySelector('.lp').value = ''; tr.dataset.ovr = ''; } else { tr._sub.remove(); tr.remove(); } calc(); };
   if (!l.unit_price) autoPrice(tr);
   calc();
@@ -176,7 +177,7 @@ function addLine(l = {}) {
 function autoPrice(tr) {
   const code = tr.querySelector('.lc').value; if (!code) { tr.querySelector('.lp').value = ''; return; }
   if (tr.dataset.ovr === '1') return;
-  const p = erpPriceFor(code, $('#rDate').value);
+  const p = priceFor(code, $('#rDate').value);
   tr.querySelector('.lp').value = p ?? '';
 }
 const palletKg = () => Number((S.master && S.master.settings || {}).palletKg) || 70;   // 파렛 1개 공제 중량(kg)
@@ -202,7 +203,7 @@ function calc() {
     const q = Number(tr.querySelector('.lq').value) || 0, p = Number(tr.querySelector('.lp').value) || 0;
     tr.querySelector('.lu').textContent = it ? it.unit : '';
     tr.querySelector('.lp').classList.toggle('ovr', tr.dataset.ovr === '1');
-    const a = Math.round(q * p); tr.querySelector('.la').textContent = fmt(a); tot += a;
+    const a = erpAmount(code, q, p, $('#rDate').value, tr.dataset.ovr === '1'); tr.querySelector('.la').textContent = fmt(a); tot += a;
   });
   $('#rTotal').textContent = fmt(tot);
   renderBom();
@@ -221,7 +222,7 @@ function renderBom() {
   if (!lines.length) { $('#bomBody').innerHTML = '<div class="muted small" style="padding:14px;text-align:center">품목과 수량을 입력하면 여기에 ERP 등록용 부품 목록이 나옵니다.</div>'; $('#bomCopy').disabled = true; $$('.ccol').forEach(b => b.disabled = true); return; }
   let html = '', grand = 0;
   for (const l of lines) {
-    const it = S.itemMap[l.code] || {}, b = bomFor(l.code, date), lineAmt = Math.round(l.qty * l.price);
+    const it = S.itemMap[l.code] || {}, b = bomFor(l.code, date), lineAmt = erpAmount(l.code, l.qty, l.price, date, l.ovr);
     let parts;
     if (b) parts = b.parts.map(p => ({ part: p.part, name: p.part_name || '', per: Number(p.per_qty), qty: Number(p.per_qty) * l.qty, price: erpRound(p.unit_price) }));
     else parts = [{ part: String(it.erp_part || l.code).split(/[\s\/(]+/)[0], name: it.name || '', per: 1, qty: l.qty, price: l.price }];
@@ -316,6 +317,7 @@ function resetForm() {
 $('#rReset').onclick = () => { resetForm(); $('#rPO').focus(); };
 $('#rSave').onclick = async () => {
   const lines = $$('#rLines tbody tr.line').map(tr => ({ code: tr.querySelector('.lc').value, qty: Number(tr.querySelector('.lq').value), unit_price: Number(tr.querySelector('.lp').value), overridden: tr.dataset.ovr === '1' })).filter(l => l.code || l.qty);
+  lines.forEach(l => l.amount = erpAmount(l.code, l.qty, l.unit_price, $('#rDate').value, l.overridden));
   if (!$('#rDate').value) return toast('입고일을 입력하세요', 1);
   if (!(await checkPO())) return toast('P/O No를 확인하세요', 1);
   if (!lines.length) return toast('품목을 1개 이상 입력하세요', 1);
@@ -333,7 +335,7 @@ $('#rSave').onclick = async () => {
     const u = await sb.from('pm_receipts').update(head, { count: 'exact' }).eq('id', S.editId);
     error = u.error || (!u.count ? { message: '권한' } : null);
     if (!error) { const d = await sb.from('pm_receipt_lines').delete().eq('receipt_id', S.editId); error = d.error; }
-    if (!error) { const i = await sb.from('pm_receipt_lines').insert(lines.map(l => ({ receipt_id: S.editId, code: l.code, qty: l.qty, unit_price: l.unit_price, amount: Math.round(l.qty * l.unit_price), price_overridden: l.overridden }))); error = i.error; }
+    if (!error) { const i = await sb.from('pm_receipt_lines').insert(lines.map(l => ({ receipt_id: S.editId, code: l.code, qty: l.qty, unit_price: l.unit_price, amount: l.amount, price_overridden: l.overridden }))); error = i.error; }
   }
   $('#rSave').disabled = false;
   if (error) return toast(krErr(error.message), 1);
