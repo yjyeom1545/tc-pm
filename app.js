@@ -156,7 +156,7 @@ function go(v) {
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   $$('main > section').forEach(s => s.classList.toggle('hide', s.id !== 'v-' + v));
   $('#subnav').innerHTML = SUB[v];
-  ({ reg: loadRecent, list: loadList, close: loadCloseInfo, master: renderMaster, users: loadUsers, hist: loadHist })[v]();
+  ({ reg: loadRecent, list: loadList, close: loadCloseInfo, master: renderMaster, users: loadUsers, hist: loadAudit })[v]();
 }
 let inited = false;
 function initViews() {
@@ -425,7 +425,7 @@ function renderList() {
     (rows.length ? rows.map(r => `<tr>${all ? `<td class="nw">${esc(r.vendor)}</td>` : ''}<td class="nw">${esc(r.recv_date)}</td><td class="nw">${esc(r.po)}</td><td>${lineText(r)}</td><td class="num">${fmt(r.amount)}</td><td class="nw">${esc(r.created_by_name || '')}</td><td class="small">${esc(r.note || '')}</td><td class="nw">${canEdit(r) ? `<button data-e="${r.id}">수정</button> <button data-d="${r.id}">삭제</button> ` : ''}<button data-h="${esc(r.po)}" title="이 P/O의 변경 이력">이력</button></td></tr>`).join('')
       : `<tr class="empty"><td colspan="${all ? 8 : 7}">해당 월 등록 내역이 없습니다</td></tr>`) + '</tbody>';
   $('#tList').querySelectorAll('[data-e]').forEach(b => b.onclick = () => editReceipt(S.list.find(r => r.id === b.dataset.e)));
-  $('#tList').querySelectorAll('[data-h]').forEach(b => b.onclick = () => openHist(b.dataset.h));
+  $('#tList').querySelectorAll('[data-h]').forEach(b => b.onclick = () => openAudit(b.dataset.h));
   $('#tList').querySelectorAll('[data-d]').forEach(b => b.onclick = async () => {
     const r = S.list.find(x => x.id === b.dataset.d);
     if (!confirm(`${r.po} (${fmt(r.amount)}원)을 삭제할까요?`)) return;
@@ -988,39 +988,39 @@ function hDescribe(g) {
   return base.detail.length ? base : null;
 }
 function hDefaultFrom() { const d = new Date(); d.setDate(d.getDate() - 30); const s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return s < AUDIT_START ? AUDIT_START : s; }
-async function loadHist() {
+async function loadAudit() {
   if (!$('#hFrom').value) $('#hFrom').value = hDefaultFrom();
   if (!$('#hTo').value) $('#hTo').value = today();
   $('#tAudit').innerHTML = '<tbody><tr class="empty"><td>불러오는 중…</td></tr></tbody>';
   const { data, error } = await fetchAll(() => sb.from('pm_audit').select('*').gte('at', $('#hFrom').value + 'T00:00:00+09:00').lte('at', $('#hTo').value + 'T23:59:59.999+09:00').order('id'));
   if (error) toast(krErr(error.message), 1);
   S.hist = hGroups(data || []);
-  renderHist();
+  renderAudit();
 }
-function histFiltered() {
+function auditFiltered() {
   const k = $('#hKind').value, op = $('#hOp').value, v = $('#hVendor').value, tx = $('#hText').value.trim().toUpperCase(), withIns = $('#hIns').checked;
   return (S.hist || []).filter(h => (!k || h.cat === k) && (!op || h.op === op) && (!v || h.vendor === v) && (withIns || !(h.kind === '입고' && h.op === 'ins'))
     && (!tx || [h.po, h.target, h.user, h.kind, h.detail.join(' ')].join(' ').replace(/<[^>]+>/g, '').toUpperCase().includes(tx)));
 }
-function renderHist() {
-  const rows = histFiltered();
+function renderAudit() {
+  const rows = auditFiltered();
   $('#hInfo').textContent = `${rows.length}건`;
   const opTag = h => `<span class="tag ${h.op === 'del' ? 't-bad' : h.op === 'ins' ? 't-ok' : 't-warn'}">${esc(h.opLabel || H_OPL[h.op])}</span>`;
   $('#tAudit').innerHTML = '<thead><tr><th style="width:120px">일시</th><th style="width:80px">사용자</th><th style="width:80px">구분</th><th>대상</th><th style="width:100px">업체</th><th style="width:70px">작업</th><th>변경 내용</th></tr></thead><tbody>' +
     (rows.length ? rows.map(h => `<tr><td class="nw">${esc(hAt(h.at))}</td><td class="nw">${esc(h.user)}</td><td class="nw">${esc(h.kind)}</td><td class="nw">${esc(h.target)}</td><td class="nw">${esc(h.vendor)}</td><td class="c">${opTag(h)}</td><td class="small">${h.detail.join('<br>')}</td></tr>`).join('')
       : `<tr class="empty"><td colspan="7">${$('#hText').value.trim() ? '조건에 맞는 변경 기록이 없습니다 (' + AUDIT_START + ' 이후 등록·수정·삭제된 적이 없는 건)' : '해당 기간에 변경 기록이 없습니다'}${$('#hIns').checked ? '' : ' · 입고 신규 등록은 제외하고 보는 중'}</td></tr>`) + '</tbody>';
 }
-function openHist(po) {
+function openAudit(po) {
   $('#hFrom').value = AUDIT_START; $('#hTo').value = today();
   $('#hKind').value = '입고'; $('#hOp').value = ''; $('#hVendor').value = ''; $('#hText').value = po; $('#hIns').checked = true;
   go('hist');
 }
-['#hFrom', '#hTo'].forEach(id => $(id).onchange = loadHist);
-['#hKind', '#hOp', '#hVendor', '#hIns'].forEach(id => $(id).onchange = renderHist);
-$('#hText').oninput = renderHist;
+['#hFrom', '#hTo'].forEach(id => $(id).onchange = loadAudit);
+['#hKind', '#hOp', '#hVendor', '#hIns'].forEach(id => $(id).onchange = renderAudit);
+$('#hText').oninput = renderAudit;
 $('#hXls').onclick = () => {
   const plain = s => String(s).replace(/<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-  const aoa = [['일시', '사용자', '구분', '대상', '업체', '작업', '변경 내용']].concat(histFiltered().map(h => [hAt(h.at), h.user, h.kind, h.target, h.vendor, h.opLabel || H_OPL[h.op], plain(h.detail.join('<br>'))]));
+  const aoa = [['일시', '사용자', '구분', '대상', '업체', '작업', '변경 내용']].concat(auditFiltered().map(h => [hAt(h.at), h.user, h.kind, h.target, h.vendor, h.opLabel || H_OPL[h.op], plain(h.detail.join('<br>'))]));
   const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [20, 10, 10, 26, 14, 10, 80].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '변경이력'); XLSX.writeFile(wb, `변경이력_${$('#hFrom').value}_${$('#hTo').value}.xlsx`);
 };
