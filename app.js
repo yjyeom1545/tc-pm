@@ -99,6 +99,15 @@ function priceFor(code, date) {
   const p = S.prices.filter(p => p.code === code && p.valid_from <= (date || today())).sort((a, b) => b.valid_from.localeCompare(a.valid_from))[0];
   return p ? Number(p.price) : null;
 }
+// ERP는 부품 단가를 원 단위로 반올림해서 금액을 계산함 → 웹도 같은 방식으로 보정
+const erpRound = v => Math.round(Number(v) || 0);
+function erpPriceFor(code, date) {   // 입고 등록에 쓰는 대당 단가 (BOM 부품 단가 반올림 반영)
+  const base = priceFor(code, date), b = bomFor(code, date);
+  if (base == null || !b) return base;
+  const raw = b.parts.reduce((a, p) => a + Number(p.per_qty) * Number(p.unit_price), 0);
+  if (Math.abs(raw - base) >= 1) return base;   // BOM과 단가표가 안 맞으면 단가표 그대로
+  return b.parts.reduce((a, p) => a + Number(p.per_qty) * erpRound(p.unit_price), 0);
+}
 
 /* ================= 네비게이션 ================= */
 const SUB = {
@@ -158,7 +167,7 @@ function addLine(l = {}) {
   sel.onchange = () => { tr.dataset.ovr = ''; autoPrice(tr); calc(); (isCWT(S.itemMap[sel.value]) ? sub.querySelector('.lg') : q).focus(); };
   q.oninput = calc;
   sub.querySelector('.lg').oninput = calc; sub.querySelector('.lpl').oninput = calc;
-  p.oninput = () => { tr.dataset.ovr = Number(p.value) !== priceFor(sel.value, $('#rDate').value) ? '1' : ''; calc(); };
+  p.oninput = () => { tr.dataset.ovr = Number(p.value) !== erpPriceFor(sel.value, $('#rDate').value) ? '1' : ''; calc(); };
   tr.querySelector('.x').onclick = () => { if ($$('#rLines tbody tr.line').length === 1) { tr.querySelector('.lc').value = ''; tr.querySelector('.lq').value = ''; tr.querySelector('.lp').value = ''; tr.dataset.ovr = ''; } else { tr._sub.remove(); tr.remove(); } calc(); };
   if (!l.unit_price) autoPrice(tr);
   calc();
@@ -167,7 +176,7 @@ function addLine(l = {}) {
 function autoPrice(tr) {
   const code = tr.querySelector('.lc').value; if (!code) { tr.querySelector('.lp').value = ''; return; }
   if (tr.dataset.ovr === '1') return;
-  const p = priceFor(code, $('#rDate').value);
+  const p = erpPriceFor(code, $('#rDate').value);
   tr.querySelector('.lp').value = p ?? '';
 }
 const palletKg = () => Number((S.master && S.master.settings || {}).palletKg) || 70;   // 파렛 1개 공제 중량(kg)
@@ -214,7 +223,7 @@ function renderBom() {
   for (const l of lines) {
     const it = S.itemMap[l.code] || {}, b = bomFor(l.code, date), lineAmt = Math.round(l.qty * l.price);
     let parts;
-    if (b) parts = b.parts.map(p => ({ part: p.part, name: p.part_name || '', per: Number(p.per_qty), qty: Number(p.per_qty) * l.qty, price: Number(p.unit_price) }));
+    if (b) parts = b.parts.map(p => ({ part: p.part, name: p.part_name || '', per: Number(p.per_qty), qty: Number(p.per_qty) * l.qty, price: erpRound(p.unit_price) }));
     else parts = [{ part: String(it.erp_part || l.code).split(/[\s\/(]+/)[0], name: it.name || '', per: 1, qty: l.qty, price: l.price }];
     parts.forEach(p => p.amt = Math.round(p.qty * p.price));
     const sum = parts.reduce((a, p) => a + p.amt, 0); grand += sum;
@@ -724,12 +733,14 @@ function renderBomMaster() {
   if (!vers.length) { $('#mBomInfo').innerHTML = '<span class="muted">등록된 BOM이 없습니다. 단품이면 BOM 없이 품목 자체가 1줄로 등록됩니다.</span>'; $('#tBom').innerHTML = ''; return; }
   const parts = rows.filter(b => b.valid_from === bomVer).sort((a, b) => a.seq - b.seq);
   const sum = parts.reduce((a, p) => a + Number(p.per_qty) * Number(p.unit_price), 0);
+  const esum = parts.reduce((a, p) => a + Number(p.per_qty) * erpRound(p.unit_price), 0);
   const price = (S.prices.filter(p => p.code === selItem && p.valid_from <= bomVer).sort((a, b) => b.valid_from.localeCompare(a.valid_from))[0] || {}).price;
   $('#mBomInfo').innerHTML = `적용일 <select id="bVer">${vers.map(v => `<option ${v === bomVer ? 'selected' : ''}>${v}</option>`).join('')}</select> · ${parts.length}품목 · BOM 합계 <b>${fmt(sum)}</b>원 ` +
-    (price != null ? (Math.round(sum) === Number(price) ? `<span class="tag t-ok">단가표 ${fmt(price)} 일치</span>` : `<span class="tag t-bad">단가표 ${fmt(price)}와 ${fmt(sum - price)} 차이</span>`) : '');
+    (price != null ? (Math.round(sum) === Number(price) ? `<span class="tag t-ok">단가표 ${fmt(price)} 일치</span>` : `<span class="tag t-bad">단가표 ${fmt(price)}와 ${fmt(sum - price)} 차이</span>`) : '') +
+    (esum !== Math.round(sum) ? ` · <span class="tag t-warn">ERP 반올림 기준 대당 ${fmt(esum)}원 (${esum > sum ? '+' : ''}${fmt(esum - sum)})</span> <span class="muted small">입고 등록은 이 금액으로 계산</span>` : '');
   $('#bVer').onchange = () => { bomVer = $('#bVer').value; renderBomMaster(); };
-  $('#tBom').innerHTML = '<thead><tr><th class="num">No</th><th>품번</th><th>품명</th><th class="num">대당수량</th><th class="num">단품단가</th><th class="num">대당 금액</th></tr></thead><tbody>' +
-    parts.map(p => `<tr><td class="num muted">${p.seq}</td><td>${esc(p.part)}</td><td class="small">${esc(p.part_name || '')}</td><td class="num">${fmt(p.per_qty)}</td><td class="num">${fmt(p.unit_price)}</td><td class="num">${fmt(p.per_qty * p.unit_price)}</td></tr>`).join('') + '</tbody>';
+  $('#tBom').innerHTML = '<thead><tr><th class="num">No</th><th>품번</th><th>품명</th><th class="num">대당수량</th><th class="num">단품단가</th><th class="num">ERP 단가</th><th class="num">대당 금액(ERP)</th></tr></thead><tbody>' +
+    parts.map(p => `<tr><td class="num muted">${p.seq}</td><td>${esc(p.part)}</td><td class="small">${esc(p.part_name || '')}</td><td class="num">${fmt(p.per_qty)}</td><td class="num">${Number(p.unit_price).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}</td><td class="num${erpRound(p.unit_price) !== Number(p.unit_price) ? ' diff' : ''}">${fmt(erpRound(p.unit_price))}</td><td class="num">${fmt(p.per_qty * erpRound(p.unit_price))}</td></tr>`).join('') + '</tbody>';
 }
 let bomParsed = [];
 $('#bItem').onchange = () => { selItem = $('#bItem').value || null; if (selItem) $('#pCode').value = selItem; renderMaster(); $('#bPaste').oninput(); };
