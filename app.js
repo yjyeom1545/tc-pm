@@ -73,14 +73,26 @@ async function boot(session) {
 function show(v) { $('#vLogin').classList.toggle('hide', v !== 'login'); $('#vPending').classList.toggle('hide', v !== 'pending'); $('#vApp').classList.toggle('hide', v !== 'app'); }
 
 /* ================= 기준정보 로드 ================= */
+// 서버는 한 번에 최대 1,000행만 돌려주므로 1,000행씩 나눠 끝까지 받는다 (BOM·단가 이력이 늘어나도 누락 없음)
+async function fetchAll(make) {
+  let rows = [], from = 0;
+  for (;;) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) return { data: rows, error };
+    rows = rows.concat(data || []);
+    if (!data || data.length < 1000) return { data: rows, error: null };
+    from += 1000;
+  }
+}
 async function loadRefs() {
   const [it, pr, cf, vd, bm] = await Promise.all([
     sb.from('pm_items').select('*').order('sort'),
-    sb.from('pm_prices').select('*').order('valid_from', { ascending: false }),
+    fetchAll(() => sb.from('pm_prices').select('*').order('valid_from', { ascending: false }).order('id')),
     sb.from('pm_config').select('*').eq('id', 'master').maybeSingle(),
     sb.from('pm_vendors').select('*').order('sort'),
-    sb.from('pm_bom').select('*').order('item_code').order('valid_from').order('seq').limit(5000)
+    fetchAll(() => sb.from('pm_bom').select('*').order('item_code').order('valid_from').order('seq'))
   ]);
+  if (bm.error || pr.error) toast('기준정보 일부를 불러오지 못했습니다. 새로고침 해 주세요. (' + krErr((bm.error || pr.error).message) + ')', 1);
   S.bom = bm.data || [];
   S.vendors = vd.data || [];
   const act = S.vendors.filter(v => v.active);
