@@ -41,6 +41,7 @@
       <a data-v="list">입고 내역</a>
       <a data-v="close">월 마감</a>
       <a data-v="master">기준정보</a>
+      <a data-v="hist">변경 이력</a>
       <a data-v="users" class="adm">사용자</a>
     </nav>
     <div class="me"><span id="meName"></span><span id="meRole" class="tag t-mut"></span><button id="btnOut">로그아웃</button></div>
@@ -217,6 +218,25 @@
             <h3>대조 설정</h3><div class="frow"><label>일자 허용 ±일<input id="sWin" type="number" min="0" max="31" style="width:80px"></label></div></div>
         </div>
         <div class="btns adm"><button class="pri" id="mSave">모델 마스터 저장</button><span id="mMsg" class="small"></span></div>
+      </div>
+    </section>
+
+    <!-- 변경 이력 -->
+    <section id="v-hist" class="hide">
+      <div class="card">
+        <div class="bar">
+          <label>기간<span style="display:flex;gap:4px;align-items:center"><input type="date" id="hFrom"> ~ <input type="date" id="hTo"></span></label>
+          <label>구분<select id="hKind"><option value="">전체</option><option value="입고">입고</option><option value="단가·BOM">단가 · BOM</option><option value="기준정보">품목 · 업체 · 모델 마스터</option><option value="마감">마감</option><option value="사용자">사용자</option></select></label>
+          <label>작업<select id="hOp"><option value="">전체</option><option value="ins">등록</option><option value="upd">수정</option><option value="del">삭제</option></select></label>
+          <label>업체<select id="hVendor"></select></label>
+          <label>검색<input id="hText" placeholder="P/O · 품목 · 사용자 · 내용" style="width:200px"></label>
+          <label class="chk"><input type="checkbox" id="hIns"> 입고 신규 등록도 표시</label>
+          <span class="sp"></span>
+          <span class="muted small" id="hInfo"></span>
+          <button id="hXls">엑셀 저장</button>
+        </div>
+        <div class="note small">저장·수정·삭제가 일어나면 <b>DB가 자동으로</b> 누가·언제·무엇을 바꿨는지 기록합니다. 기록은 화면이나 관리자도 고치거나 지울 수 없습니다. 기록은 <b>2026-12-08</b>부터 남습니다.<br>삭제된 입고는 삭제 직전 품목·수량·금액이 그대로 보관됩니다.</div>
+        <div class="tw" style="max-height:66vh"><table id="tAudit"></table></div>
       </div>
     </section>
 

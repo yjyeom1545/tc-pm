@@ -100,6 +100,7 @@ async function loadRefs() {
   const vopts = act.map(v => `<option ${v.name === S.vendor ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
   $('#vendorSel').innerHTML = vopts; $('#rVendor').innerHTML = vopts; $('#cVendor').innerHTML = vopts; $('#mVendor').innerHTML = vopts;
   $('#lVendor').innerHTML = '<option value="__ALL__">전체 업체</option>' + vopts;
+  { const hv0 = $('#hVendor').value; $('#hVendor').innerHTML = '<option value="">전체</option>' + act.map(v => `<option>${esc(v.name)}</option>`).join(''); $('#hVendor').value = hv0; }
   S.items = it.data || []; S.itemMap = Object.fromEntries(S.items.map(i => [i.code, i]));
   S.prices = pr.data || [];
   S.master = (cf.data && cf.data.data) || JSON.parse(JSON.stringify(Recon.DEFAULT_MASTER));
@@ -132,7 +133,8 @@ const SUB = {
   list: '<b>입고 내역</b> · 월별 등록 내역 조회, 수정·삭제, 엑셀 저장',
   close: '<b>월 마감</b> · ERP 매입내역등록(S)을 올리면 등록 내역과 P/O 단위로 정합성을 검증합니다. 업체 명세서를 함께 올리면 3자 대조.',
   master: '<b>기준정보</b> · 품목·단가표(적용일별), ERP 모델 식별 마스터',
-  users: '<b>사용자</b> · 계정 승인 및 권한'
+  users: '<b>사용자</b> · 계정 승인 및 권한',
+  hist: '<b>변경 이력</b> · 입고·단가·BOM·기준정보·마감·사용자의 등록·수정·삭제 기록 (DB가 자동 기록, 수정·삭제 불가)'
 };
 $('#nav').onclick = e => { const v = e.target.dataset.v; if (v) go(v); };
 function setVendor(v) {
@@ -154,7 +156,7 @@ function go(v) {
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   $$('main > section').forEach(s => s.classList.toggle('hide', s.id !== 'v-' + v));
   $('#subnav').innerHTML = SUB[v];
-  ({ reg: loadRecent, list: loadList, close: loadCloseInfo, master: renderMaster, users: loadUsers })[v]();
+  ({ reg: loadRecent, list: loadList, close: loadCloseInfo, master: renderMaster, users: loadUsers, hist: loadHist })[v]();
 }
 let inited = false;
 function initViews() {
@@ -351,10 +353,8 @@ $('#rSave').onclick = async () => {
   if (!S.editId) {
     ({ error } = await sb.rpc('pm_new_receipt', { p: { ...head, lines } }));
   } else {
-    const u = await sb.from('pm_receipts').update(head, { count: 'exact' }).eq('id', S.editId);
-    error = u.error || (!u.count ? { message: '권한' } : null);
-    if (!error) { const d = await sb.from('pm_receipt_lines').delete().eq('receipt_id', S.editId); error = d.error; }
-    if (!error) { const i = await sb.from('pm_receipt_lines').insert(lines.map(l => ({ receipt_id: S.editId, code: l.code, qty: l.qty, unit_price: l.unit_price, amount: Math.round(l.qty * l.unit_price), price_overridden: l.overridden }))); error = i.error; }
+    // 헤더·품목 줄을 한 번에 수정 (중간 실패 시 전부 취소, 바뀐 줄만 반영되어 변경 이력이 정확히 남음)
+    ({ error } = await sb.rpc('pm_update_receipt', { p_id: S.editId, p: { ...head, lines } }));
   }
   $('#rSave').disabled = false;
   if (error) return toast(krErr(error.message), 1);
@@ -422,9 +422,10 @@ function renderList() {
   $('#lInfo').textContent = `${rows.length} / ${S.list.length}건`;
   const all = !!S.listAll;
   $('#tList').innerHTML = '<thead><tr>' + (all ? '<th>업체</th>' : '') + '<th>입고일</th><th>P/O No</th><th>품목 · 수량</th><th class="num">금액</th><th>담당</th><th>비고</th><th></th></tr></thead><tbody>' +
-    (rows.length ? rows.map(r => `<tr>${all ? `<td class="nw">${esc(r.vendor)}</td>` : ''}<td class="nw">${esc(r.recv_date)}</td><td class="nw">${esc(r.po)}</td><td>${lineText(r)}</td><td class="num">${fmt(r.amount)}</td><td class="nw">${esc(r.created_by_name || '')}</td><td class="small">${esc(r.note || '')}</td><td class="nw">${canEdit(r) ? `<button data-e="${r.id}">수정</button> <button data-d="${r.id}">삭제</button>` : ''}</td></tr>`).join('')
+    (rows.length ? rows.map(r => `<tr>${all ? `<td class="nw">${esc(r.vendor)}</td>` : ''}<td class="nw">${esc(r.recv_date)}</td><td class="nw">${esc(r.po)}</td><td>${lineText(r)}</td><td class="num">${fmt(r.amount)}</td><td class="nw">${esc(r.created_by_name || '')}</td><td class="small">${esc(r.note || '')}</td><td class="nw">${canEdit(r) ? `<button data-e="${r.id}">수정</button> <button data-d="${r.id}">삭제</button> ` : ''}<button data-h="${esc(r.po)}" title="이 P/O의 변경 이력">이력</button></td></tr>`).join('')
       : `<tr class="empty"><td colspan="${all ? 8 : 7}">해당 월 등록 내역이 없습니다</td></tr>`) + '</tbody>';
   $('#tList').querySelectorAll('[data-e]').forEach(b => b.onclick = () => editReceipt(S.list.find(r => r.id === b.dataset.e)));
+  $('#tList').querySelectorAll('[data-h]').forEach(b => b.onclick = () => openHist(b.dataset.h));
   $('#tList').querySelectorAll('[data-d]').forEach(b => b.onclick = async () => {
     const r = S.list.find(x => x.id === b.dataset.d);
     if (!confirm(`${r.po} (${fmt(r.amount)}원)을 삭제할까요?`)) return;
@@ -861,6 +862,169 @@ async function loadUsers() {
   $('#tUsers').querySelectorAll('.ua').forEach(b => b.onclick = async () => { const id = b.closest('tr').dataset.u; const { error } = await sb.from('pm_profiles').update({ approved: b.dataset.a === '1' }).eq('user_id', id); if (error) return toast(krErr(error.message), 1); toast('변경했습니다'); loadUsers(); });
   $('#tUsers').querySelectorAll('.us').forEach(b => b.onclick = async () => { const tr = b.closest('tr'), upd = {}; tr.querySelectorAll('.ue').forEach(x => upd[x.dataset.k] = x.value.trim()); const { error } = await sb.from('pm_profiles').update(upd).eq('user_id', tr.dataset.u); if (error) return toast(krErr(error.message), 1); toast('저장'); loadUsers(); });
 }
+/* ================= 변경 이력 ================= */
+const AUDIT_START = '2026-12-08';
+const H_KIND = { pm_receipts: '입고', pm_receipt_lines: '입고', pm_prices: '단가', pm_bom: 'BOM', pm_items: '품목', pm_vendors: '업체', pm_closings: '마감', pm_config: '모델 마스터', pm_profiles: '사용자' };
+const H_CAT = { 입고: '입고', 단가: '단가·BOM', BOM: '단가·BOM', 품목: '기준정보', 업체: '기준정보', '모델 마스터': '기준정보', 마감: '마감', 사용자: '사용자' };
+const H_OPL = { ins: '등록', upd: '수정', del: '삭제' };
+const iName = c => (S.itemMap[c] && S.itemMap[c].name) || c;
+const iUnit = c => { const u = S.itemMap[c] && S.itemMap[c].unit; return !u || u === '대' ? '대' : u; };
+// 숫자 칸만 천 단위 쉼표 (거래처코드·품번 같은 글자 칸은 그대로)
+const hv = v => v == null || v === '' ? '(없음)' : typeof v === 'boolean' ? (v ? '예' : '아니오') : typeof v === 'number' ? v.toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : String(v);
+const hAt = a => { const d = new Date(a), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+const arrow = (a, b) => `${esc(hv(a))} → <b>${esc(hv(b))}</b>`;
+// 지정한 칸들만 비교해 "칸: 전 → 후" 목록을 만든다
+function fieldDiff(o, n, labels) {
+  const out = [];
+  for (const k in labels) { const a = o ? o[k] : undefined, b = n ? n[k] : undefined; if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) out.push(`${labels[k]} ${arrow(a, b)}`); }
+  return out;
+}
+function hGroupKey(e) {
+  const r = e.new || e.old || {};
+  switch (e.tbl) {
+    case 'pm_receipts': case 'pm_receipt_lines': return 'R' + e.row_key;
+    case 'pm_bom': return 'B' + e.row_key + '|' + r.valid_from;
+    case 'pm_prices': return 'P' + r.id;
+    case 'pm_profiles': return 'U' + r.user_id;
+    case 'pm_closings': return 'C' + r.vendor + r.month;
+    default: return e.tbl + e.row_key;
+  }
+}
+// 같은 대상 · 같은 사용자 · 20초 안의 기록을 한 번의 작업으로 묶는다 (예: 입고 수정 = 헤더 + 품목 줄)
+function hGroups(rows) {
+  const asc = rows.slice().sort((a, b) => a.id - b.id), open = {}, groups = [];
+  for (const e of asc) {
+    const k = hGroupKey(e) + '|' + (e.user_id || ''), t = new Date(e.at).getTime(), g = open[k];
+    if (g && (g.txid === e.txid || t - g.t0 <= 20000)) g.ev.push(e);
+    else { const ng = { key: k, t0: t, txid: e.txid, ev: [e] }; open[k] = ng; groups.push(ng); }
+  }
+  return groups.map(hDescribe).filter(Boolean).reverse();
+}
+function linesText(ls) { return ls.map(l => `${esc(iName(l.code))} <b>${fmt(l.qty)}</b>${esc(iUnit(l.code))} · ${fmt(l.amount)}원${l.price_overridden ? ' <span class="tag t-warn">단가수정</span>' : ''}`); }
+function hDescribe(g) {
+  const ev = g.ev, e0 = ev[0], last = ev[ev.length - 1], kind = H_KIND[e0.tbl] || e0.tbl;
+  const base = { at: last.at, user: e0.user_name || '(시스템)', kind, cat: H_CAT[kind] || '', vendor: ev.map(e => e.vendor).find(Boolean) || '', po: ev.map(e => e.po).find(Boolean) || '', target: '', op: 'upd', opLabel: '', detail: [] };
+  const r0 = e0.new || e0.old || {};
+  if (kind === '입고') {
+    const hd = ev.filter(e => e.tbl === 'pm_receipts'), ln = ev.filter(e => e.tbl === 'pm_receipt_lines');
+    const del = hd.find(e => e.op === 'DELETE'), ins = hd.find(e => e.op === 'INSERT');
+    base.target = base.po;
+    if (del) {
+      const o = del.old; base.op = 'del';
+      base.detail = [`입고일 ${esc(o.recv_date)}${o.note ? ' · 비고 ' + esc(o.note) : ''}`, ...linesText(o.lines || []), `합계 <b>${fmt((o.lines || []).reduce((s, l) => s + Number(l.amount), 0))}</b>원`];
+      return base;
+    }
+    if (ins) {
+      const nl = ln.filter(e => e.op === 'INSERT').map(e => e.new); base.op = 'ins';
+      base.detail = [`입고일 ${esc(ins.new.recv_date)}${ins.new.note ? ' · 비고 ' + esc(ins.new.note) : ''}`, ...linesText(nl), `합계 <b>${fmt(nl.reduce((s, l) => s + Number(l.amount), 0))}</b>원`];
+      return base;
+    }
+    if (hd.length) base.detail.push(...fieldDiff(hd[0].old, hd[hd.length - 1].new, { po: 'P/O', recv_date: '입고일', vendor: '업체', note: '비고' }));
+    // 품목 줄: 코드별로 처음 상태와 마지막 상태를 비교 (삭제 후 다시 넣은 경우도 실제 바뀐 내용만 표시)
+    const before = {}, after = {};
+    ln.forEach(e => { const c = (e.old || e.new).code; if (!(c in before)) before[c] = e.op === 'INSERT' ? null : e.old; after[c] = e.op === 'DELETE' ? null : e.new; });
+    Object.keys(after).forEach(c => {
+      const a = before[c], b = after[c], nm = esc(iName(c));
+      if (a && b) { const d = fieldDiff(a, b, { qty: '수량', unit_price: '단가', amount: '금액', price_overridden: '단가 직접수정' }); if (d.length) base.detail.push(`${nm}: ${d.join(', ')}`); }
+      else if (b) base.detail.push(`<span class="ok">+ 추가</span> ${linesText([b])[0]}`);
+      else if (a) base.detail.push(`<span class="err">− 삭제</span> ${linesText([a])[0]}`);
+    });
+    return base.detail.length ? base : null;
+  }
+  const ins = ev.every(e => e.op === 'INSERT'), del = ev.every(e => e.op === 'DELETE');
+  base.op = ins ? 'ins' : del ? 'del' : 'upd';
+  const o = e0.old, n = last.new;
+  if (kind === '단가') {
+    base.target = `${iName(r0.code)} (${r0.code})`;
+    if (ins) base.detail = [`단가 <b>${fmt(n.price)}</b>원 · 적용일 ${esc(n.valid_from)}${n.note ? ' · ' + esc(n.note) : ''}`];
+    else if (del) base.detail = [`단가 ${fmt(o.price)}원 · 적용일 ${esc(o.valid_from)} 이력 삭제`];
+    else base.detail = fieldDiff(o, n, { price: '단가', valid_from: '적용일', note: '비고' });
+  } else if (kind === 'BOM') {
+    base.target = `${iName(r0.item_code)} · 적용일 ${r0.valid_from}`;
+    if (ins || del) {
+      const rs = ev.map(e => e.new || e.old), sum = rs.reduce((s, p) => s + Number(p.per_qty) * Number(p.unit_price), 0);
+      base.detail = [`${rs.length}품목 ${ins ? '등록' : '삭제'} · 대당 합계 ${Number(sum.toFixed(2)).toLocaleString('ko-KR')}원`];
+    } else ev.forEach(e => {
+      const p = e.new || e.old, nm = `${esc(p.part)} ${esc(p.part_name || '')}`;
+      if (e.op === 'UPDATE') { const d = fieldDiff(e.old, e.new, { part: '품번', part_name: '품명', spec: '규격', per_qty: '대당', unit_price: '단가' }); if (d.length) base.detail.push(`${nm}: ${d.join(', ')}`); }
+      else base.detail.push(`${e.op === 'INSERT' ? '<span class="ok">+ 추가</span>' : '<span class="err">− 삭제</span>'} ${nm} · 대당 ${hv(p.per_qty)} · 단가 ${hv(p.unit_price)}`);
+    });
+  } else if (kind === '품목') {
+    base.target = `${(n || o).name} (${r0.code})`;
+    const L = { name: '품목명', erp_part: 'ERP 품번', category: '구분', unit: '단위', vendor: '업체', sort: '정렬', active: '사용' };
+    base.detail = ins ? [`구분 ${esc(n.category)} · 단위 ${esc(n.unit)}${n.erp_part ? ' · ERP 품번 ' + esc(n.erp_part) : ''}`] : del ? ['품목 삭제'] : fieldDiff(o, n, L);
+  } else if (kind === '업체') {
+    base.target = r0.name;
+    base.detail = ins ? [`ERP 거래처코드 ${esc(hv(n.erp_code))}`] : del ? ['업체 삭제'] : fieldDiff(o, n, { erp_code: 'ERP 거래처코드', sort: '정렬', active: '사용' });
+  } else if (kind === '마감') {
+    base.target = `${r0.vendor} ${r0.month}`;
+    if (del) base.detail = ['마감 기록 삭제'];
+    else {
+      const lockedNow = n.locked, wasLocked = o ? o.locked : false;
+      if (lockedNow !== wasLocked || ins) base.opLabel = lockedNow ? '마감 확정' : '잠금 해제';
+      base.detail = [`ERP ${fmt(n.erp_amt)} · 웹등록 ${fmt(n.staff_amt)}${n.vendor_amt != null ? ' · 업체 ' + fmt(n.vendor_amt) : ''}`, `일치 ${n.ok} · 확인필요 ${n.warn} · 불일치 ${n.bad} · 날짜 차이 ${n.date_diff}`];
+      if (o && !ins && lockedNow === wasLocked) base.detail = fieldDiff(o, n, { erp_amt: 'ERP 금액', staff_amt: '웹등록 금액', vendor_amt: '업체 금액', ok: '일치', warn: '확인필요', bad: '불일치' });
+    }
+  } else if (kind === '모델 마스터') {
+    base.target = r0.id === 'master' ? 'ERP 모델 식별 마스터' : '마스터 백업 ' + r0.id;
+    const a = (o && o.data) || {}, b = (n && n.data) || {};
+    const byId = (x, k) => Object.fromEntries((x || []).map(m => [m[k], m]));
+    const ma = byId(a.models, 'id'), mb = byId(b.models, 'id');
+    new Set([...Object.keys(ma), ...Object.keys(mb)]).forEach(id => {
+      if (!ma[id]) base.detail.push(`<span class="ok">+ 모델 추가</span> ${esc(id)} ${esc(mb[id].name || '')}`);
+      else if (!mb[id]) base.detail.push(`<span class="err">− 모델 삭제</span> ${esc(id)} ${esc(ma[id].name || '')}`);
+      else { const d = fieldDiff(ma[id], mb[id], { name: '표시명', vendor: '업체 표기', key: '대표부품', per: '대당수량', staff: '입고 품목명 표기' }); if (d.length) base.detail.push(`${esc(id)}: ${d.join(', ')}`); }
+    });
+    const ga = byId(a.partGroups, 'name'), gb = byId(b.partGroups, 'name');
+    new Set([...Object.keys(ga), ...Object.keys(gb)]).forEach(k => { if (JSON.stringify(ga[k]) !== JSON.stringify(gb[k])) base.detail.push(`품목군 ${esc(k)} ${!ga[k] ? '추가' : !gb[k] ? '삭제' : '변경'}`); });
+    if (JSON.stringify(a.partAlias || []) !== JSON.stringify(b.partAlias || [])) base.detail.push(`품번 별칭 ${(a.partAlias || []).length} → ${(b.partAlias || []).length}개`);
+    base.detail.push(...fieldDiff(a.settings, b.settings, { dayWindow: '일자 허용 ±일', excludeSheetKw: '제외 시트 키워드' }));
+    if (!base.detail.length) base.detail = [ins ? '새로 저장' : del ? '삭제' : '설정 저장'];
+  } else if (kind === '사용자') {
+    base.target = (n || o).name || (n || o).email || '';
+    const rl = x => x && { ...x, role: x.role === 'admin' ? '관리자' : '담당자' };
+    base.detail = ins ? ['계정 신청'] : del ? ['계정 삭제'] : fieldDiff(rl(o), rl(n), { name: '이름', role: '권한', approved: '승인' });
+  }
+  return base.detail.length ? base : null;
+}
+function hDefaultFrom() { const d = new Date(); d.setDate(d.getDate() - 30); const s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return s < AUDIT_START ? AUDIT_START : s; }
+async function loadHist() {
+  if (!$('#hFrom').value) $('#hFrom').value = hDefaultFrom();
+  if (!$('#hTo').value) $('#hTo').value = today();
+  $('#tAudit').innerHTML = '<tbody><tr class="empty"><td>불러오는 중…</td></tr></tbody>';
+  const { data, error } = await fetchAll(() => sb.from('pm_audit').select('*').gte('at', $('#hFrom').value + 'T00:00:00+09:00').lte('at', $('#hTo').value + 'T23:59:59.999+09:00').order('id'));
+  if (error) toast(krErr(error.message), 1);
+  S.hist = hGroups(data || []);
+  renderHist();
+}
+function histFiltered() {
+  const k = $('#hKind').value, op = $('#hOp').value, v = $('#hVendor').value, tx = $('#hText').value.trim().toUpperCase(), withIns = $('#hIns').checked;
+  return (S.hist || []).filter(h => (!k || h.cat === k) && (!op || h.op === op) && (!v || h.vendor === v) && (withIns || !(h.kind === '입고' && h.op === 'ins'))
+    && (!tx || [h.po, h.target, h.user, h.kind, h.detail.join(' ')].join(' ').replace(/<[^>]+>/g, '').toUpperCase().includes(tx)));
+}
+function renderHist() {
+  const rows = histFiltered();
+  $('#hInfo').textContent = `${rows.length}건`;
+  const opTag = h => `<span class="tag ${h.op === 'del' ? 't-bad' : h.op === 'ins' ? 't-ok' : 't-warn'}">${esc(h.opLabel || H_OPL[h.op])}</span>`;
+  $('#tAudit').innerHTML = '<thead><tr><th style="width:120px">일시</th><th style="width:80px">사용자</th><th style="width:80px">구분</th><th>대상</th><th style="width:100px">업체</th><th style="width:70px">작업</th><th>변경 내용</th></tr></thead><tbody>' +
+    (rows.length ? rows.map(h => `<tr><td class="nw">${esc(hAt(h.at))}</td><td class="nw">${esc(h.user)}</td><td class="nw">${esc(h.kind)}</td><td class="nw">${esc(h.target)}</td><td class="nw">${esc(h.vendor)}</td><td class="c">${opTag(h)}</td><td class="small">${h.detail.join('<br>')}</td></tr>`).join('')
+      : `<tr class="empty"><td colspan="7">${$('#hText').value.trim() ? '조건에 맞는 변경 기록이 없습니다 (' + AUDIT_START + ' 이후 등록·수정·삭제된 적이 없는 건)' : '해당 기간에 변경 기록이 없습니다'}${$('#hIns').checked ? '' : ' · 입고 신규 등록은 제외하고 보는 중'}</td></tr>`) + '</tbody>';
+}
+function openHist(po) {
+  $('#hFrom').value = AUDIT_START; $('#hTo').value = today();
+  $('#hKind').value = '입고'; $('#hOp').value = ''; $('#hVendor').value = ''; $('#hText').value = po; $('#hIns').checked = true;
+  go('hist');
+}
+['#hFrom', '#hTo'].forEach(id => $(id).onchange = loadHist);
+['#hKind', '#hOp', '#hVendor', '#hIns'].forEach(id => $(id).onchange = renderHist);
+$('#hText').oninput = renderHist;
+$('#hXls').onclick = () => {
+  const plain = s => String(s).replace(/<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const aoa = [['일시', '사용자', '구분', '대상', '업체', '작업', '변경 내용']].concat(histFiltered().map(h => [hAt(h.at), h.user, h.kind, h.target, h.vendor, h.opLabel || H_OPL[h.op], plain(h.detail.join('<br>'))]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [20, 10, 10, 26, 14, 10, 80].map(w => ({ wch: w }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '변경이력'); XLSX.writeFile(wb, `변경이력_${$('#hFrom').value}_${$('#hTo').value}.xlsx`);
+};
+
 /* ================= 전체 백업 (관리자) ================= */
 $('#mBackup').onclick = async () => {
   const T = [['pm_items', '품목'], ['pm_prices', '단가표'], ['pm_bom', 'BOM'], ['pm_vendors', '업체'], ['pm_receipts', '입고'], ['pm_receipt_lines', '입고라인'], ['pm_closings', '마감'], ['pm_config', '설정']];
