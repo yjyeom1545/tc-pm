@@ -849,4 +849,27 @@ async function loadUsers() {
   $('#tUsers').querySelectorAll('.ua').forEach(b => b.onclick = async () => { const id = b.closest('tr').dataset.u; const { error } = await sb.from('pm_profiles').update({ approved: b.dataset.a === '1' }).eq('user_id', id); if (error) return toast(krErr(error.message), 1); toast('변경했습니다'); loadUsers(); });
   $('#tUsers').querySelectorAll('.us').forEach(b => b.onclick = async () => { const tr = b.closest('tr'), upd = {}; tr.querySelectorAll('.ue').forEach(x => upd[x.dataset.k] = x.value.trim()); const { error } = await sb.from('pm_profiles').update(upd).eq('user_id', tr.dataset.u); if (error) return toast(krErr(error.message), 1); toast('저장'); loadUsers(); });
 }
+/* ================= 전체 백업 (관리자) ================= */
+$('#mBackup').onclick = async () => {
+  const T = [['pm_items', '품목'], ['pm_prices', '단가표'], ['pm_bom', 'BOM'], ['pm_vendors', '업체'], ['pm_receipts', '입고'], ['pm_receipt_lines', '입고라인'], ['pm_closings', '마감'], ['pm_config', '설정']];
+  const btn = $('#mBackup'); btn.disabled = true; btn.textContent = '백업 중…';
+  try {
+    const wb = XLSX.utils.book_new(), info = [['테이블', '시트', '행 수']];
+    for (const [t, name] of T) {
+      let rows = [], from = 0;
+      for (;;) { const { data, error } = await sb.from(t).select('*').range(from, from + 999); if (error) throw new Error(t + ': ' + error.message); rows = rows.concat(data); if (data.length < 1000) break; from += 1000; }
+      rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v && typeof v === 'object' ? JSON.stringify(v) : v])));
+      XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([['(비어 있음)']]), name);
+      info.push([t, name, rows.length]);
+    }
+    info.push([], ['백업 일시', new Date().toLocaleString('ko-KR')]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), '정보');
+    wb.SheetNames.unshift(wb.SheetNames.pop());
+    XLSX.writeFile(wb, `tc-pm_백업_${today()}.xlsx`);
+    toast('백업 파일을 내려받았습니다');
+  } catch (e) { toast('백업 실패: ' + e.message, 1); }
+  btn.disabled = false; btn.textContent = '전체 백업 (엑셀)';
+};
+
 })();
+
