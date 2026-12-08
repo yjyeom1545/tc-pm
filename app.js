@@ -768,9 +768,54 @@ $('#bPaste').oninput = () => {
   const sum = bomParsed.reduce((a, p) => a + p.per * p.price, 0);
   const price = selItem ? priceFor(selItem, $('#bFrom').value) : null;
   $('#bPreview').innerHTML = bomParsed.length ? `${bomParsed.length}품목 인식 · 합계 <b>${fmt(sum)}</b>원` + (price != null ? (Math.round(sum) === price ? ` <span class="tag t-ok">적용일 단가 ${fmt(price)} 일치</span>` : ` <span class="tag t-bad">적용일 단가 ${fmt(price)}와 ${fmt(sum - price)} 차이</span>`) : '') : '<span class="muted">붙여넣은 내용에서 품번·대당수량·단가를 찾지 못했습니다</span>';
+  const hid = bomParsed.filter(p => p.price !== Math.round(p.price));
+  if (hid.length) $('#bPreview').innerHTML += `<div style="margin-top:3px"><span class="tag t-warn">소수점 단가 ${hid.length}개</span> ${hid.map(p => esc(p.part) + ' ' + p.price).join(', ')} — 입고 등록 시 ERP 등록 단가가 자동 보정됩니다</div>`;
   $('#bSave').disabled = !bomParsed.length || !selItem;
 };
 $('#bFrom').onchange = () => $('#bPaste').oninput();
+// ---- BOM 엑셀 파일째 읽기: 셀의 실제 값(숨은 소수점 포함)을 그대로 사용 ----
+const nrm = v => String(v ?? '').replace(/\s/g, '');
+function parseBomSheet(g) {
+  const hr = g.findIndex(r => r && r.some(c => nrm(c) === '대당수량'));
+  if (hr < 0) return null;
+  const H = g[hr].map(nrm), col = (...n) => { for (const x of n) { const i = H.indexOf(x); if (i >= 0) return i; } return -1; };
+  const cPer = col('대당수량'), cPrice = col('단품단가', '단가'), cName = col('품명'), cP2 = col('품번2'), cP1 = col('품번1', '품번', '품목');
+  if (cPrice < 0 || (cP1 < 0 && cP2 < 0)) return null;
+  const parts = [];
+  for (let i = hr + 1; i < g.length; i++) {
+    const r = g[i] || [];
+    if (r.slice(0, 3).some(c => nrm(c).includes('합계'))) break;
+    const per = Number(r[cPer]), price = Number(r[cPrice]);
+    const part = String((cP2 >= 0 && r[cP2] != null && r[cP2] !== '' ? r[cP2] : r[cP1]) ?? '').trim();
+    if (!part || !(per > 0) || !isFinite(price) || /[가-힣]/.test(part)) continue;
+    parts.push({ part, name: cName >= 0 ? String(r[cName] ?? '').trim() : '', per, price });
+  }
+  return parts.length ? parts : null;
+}
+let bomX = [];
+setupDrop('#dBomX', async f => {
+  try {
+    const wb = await readFile(f);
+    bomX = wb.SheetNames.map(sn => ({ sn, parts: parseBomSheet(XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true })) })).filter(x => x.parts);
+    if (!bomX.length) throw new Error('대당수량 · 단품단가(또는 단가) 머리글이 있는 시트를 찾지 못했습니다');
+    const vf = $('#bFrom').value || today();
+    bomX.forEach(x => {
+      x.sum = x.parts.reduce((a, p) => a + p.per * p.price, 0); x.hid = x.parts.filter(p => p.price !== Math.round(p.price)).length;
+      // 적용일 단가와 합계가 같은 품목을 찾아 자동 연결 (시트 이름에 품번·모델명이 있으면 우선)
+      const cand = vItems().filter(i => { const pr = priceFor(i.code, vf); return pr != null && Math.abs(pr - x.sum) < 1; });
+      const nm = nrm(x.sn).toUpperCase();
+      x.item = (cand.find(i => [i.code, i.erp_part, i.name].some(t => t && nm.includes(nrm(String(t).split(/[\s(]/)[0]).toUpperCase()))) || (cand.length === 1 ? cand[0] : null) || {}).code || null;
+    });
+    $('#bomXList').innerHTML = `<div class="muted" style="margin:4px 0">${esc(f.name)} — 시트를 고르세요</div>` + bomX.map((x, i) => `<div><button class="bxs" data-i="${i}" style="padding:2px 8px;margin:2px 0">${esc(x.sn)}</button> <span class="muted">${x.parts.length}품목 · 대당 ${fmt(x.sum)}원${x.hid ? ` · <b style="color:var(--warn)">숨은 소수점 ${x.hid}개</b>` : ''}${x.item ? ` · → ${esc(S.itemMap[x.item].name)}` : ''}</span></div>`).join('');
+    $('#bomXList').querySelectorAll('.bxs').forEach(b => b.onclick = e => {
+      e.stopPropagation(); const x = bomX[+b.dataset.i];
+      if (x.item && x.item !== selItem) { $('#bItem').value = x.item; $('#bItem').onchange(); }
+      $('#bPaste').value = x.parts.map(p => [p.part, p.name, p.per, p.price].join('\t')).join('\n'); $('#bPaste').oninput();
+      $('#bomXList').querySelectorAll('.bxs').forEach(o => o.classList.toggle('pri', o === b));
+    });
+    $('#bomXList').onclick = e => e.stopPropagation();
+  } catch (err) { $('#bomXList').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+});
 $('#bSave').onclick = async () => {
   const vf = $('#bFrom').value; if (!selItem || !vf || !bomParsed.length) return;
   const exists = S.bom.some(b => b.item_code === selItem && b.valid_from === vf);

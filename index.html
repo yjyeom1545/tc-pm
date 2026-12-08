@@ -194,8 +194,9 @@
         <div class="tw" style="max-height:44vh"><table id="tBom"></table></div>
         <div class="adm" style="margin-top:10px">
           <h3>새 BOM 등록 (단가 변경 시)</h3>
-          <div class="note small">엑셀 단가표에서 <b>품번 · 대당수량 · 단품단가</b> 3열(또는 품번 · 품명 · 대당수량 · 단품단가 4열)을 복사해 붙여넣으세요. 적용일은 새 단가의 적용일과 같게 넣으면 됩니다.</div>
+          <div class="note small">엑셀 파일을 올리거나, 단가표에서 <b>품번 · 대당수량 · 단품단가</b> 3열(또는 품번 · 품명 · 대당수량 · 단품단가 4열)을 복사해 붙여넣으세요. 적용일은 새 단가의 적용일과 같게 넣으면 됩니다.</div>
           <div class="frow"><label>적용일<input type="date" id="bFrom"></label></div>
+          <div class="drop" id="dBomX" style="min-height:0;margin-bottom:8px"><b>엑셀 파일로 올리기 <span class="tag t-ok">추천</span></b><div class="hint">단가표·BOM 엑셀을 그대로 올리면 <b>숨은 소수점까지</b> 읽습니다 (자릿수 늘리기 불필요). 시트를 고르면 아래 칸에 채워집니다.</div><div class="files" id="bomXList"></div><input type="file" accept=".xls,.xlsx,.xlsm"></div>
           <textarea id="bPaste" rows="6" style="width:100%;font-family:Consolas,monospace;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:6px" placeholder="120033	1	148406&#10;233487	1	58960&#10;..."></textarea>
           <div id="bPreview" class="small" style="margin-top:6px"></div>
           <div class="btns"><button class="pri" id="bSave" disabled>BOM 저장</button></div>
